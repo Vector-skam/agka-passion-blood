@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>АГКА — Бонусы Ада</title>
+<style>
+    body { margin:0; padding:0; background:#0a001f; color:#00ffcc; font-family:'Courier New',monospace; overflow:hidden; touch-action:none; }
+    #container { position:relative; width:100vw; height:100vh; display:flex; align-items:center; justify-content:center; background:#0a001f; }
+    canvas { max-width:100%; max-height:100%; border:3px solid #00ffcc; box-shadow:0 0 40px #00ffcc, inset 0 0 30px #ff00aa; }
+    #ui { position:absolute; top:10px; left:10px; right:10px; font-size:18px; text-shadow:0 0 10px #ff00aa; pointer-events:none; z-index:10; }
+    #gameOver { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:48px; color:#ff0066; text-shadow:0 0 20px #ff00aa; text-align:center; display:none; z-index:20; }
+    .control { position:absolute; background:rgba(0,255,204,0.15); color:#00ffcc; border:2px solid #00ffcc; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:24px; user-select:none; touch-action:none; }
+    #joystickBase { width:120px; height:120px; bottom:30px; left:30px; }
+    #joystickKnob { position:absolute; width:50px; height:50px; background:#00ffcc; border-radius:50%; top:35px; left:35px; box-shadow:0 0 15px #00ffcc; }
+    #fireBtn { width:90px; height:90px; bottom:40px; right:30px; background:rgba(255,0,170,0.25); border-color:#ff00aa; }
+    #boostBtn { width:70px; height:70px; bottom:160px; right:40px; font-size:18px; }
+</style>
+</head>
+<body>
+
+<div id="container">
+    <canvas id="canvas"></canvas>
+    
+    <div id="ui">
+        АГКА • АЗАРТ-КРОВЬ: <span id="ak">50</span>% 🔥<br>
+        <span id="status" style="font-size:14px;color:#ffff44;"></span>
+    </div>
+    
+    <div id="gameOver">
+        ТЫ ВЗОРВАЛСЯ В АДУ<br>
+        <small style="font-size:24px;">Нажми на экран для возрождения</small>
+    </div>
+
+    <div id="joystickBase" class="control"><div id="joystickKnob"></div></div>
+    <div id="fireBtn" class="control">🔫</div>
+    <div id="boostBtn" class="control">ТАРАН</div>
+</div>
+
+<script>
+// ==================== АГКА с бонусами ====================
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const container = document.getElementById('container');
+const AKbar = document.getElementById('ak');
+const statusText = document.getElementById('status');
+const gameOverScreen = document.getElementById('gameOver');
+
+let width = 800, height = 600;
+let ak = 50;
+let score = 0;
+let gameRunning = true;
+
+const player = { x: 400, y: 500, angle: -Math.PI/2, speed: 0, maxSpeed: 8.5, size: 28 };
+
+const bullets = [];
+const enemies = [];
+const souls = [];
+const bonuses = []; // новые бонусы
+
+let roadOffset = 0;
+let attackBonus = 0;   // таймер бонуса атаки
+let defenseBonus = 0;  // таймер бонуса защиты
+let dropBonus = 0;     // таймер дроп++
+
+let joystickActive = false;
+let joystickX = 0, joystickY = 0;
+
+function resizeCanvas() {
+    const ratio = 4/3;
+    let w = window.innerWidth;
+    let h = window.innerHeight;
+    if (w/h > ratio) { width = h*ratio; height = h; }
+    else { width = w; height = w/ratio; }
+    canvas.width = width;
+    canvas.height = height;
+    player.x = width * 0.5;
+    player.y = height * 0.82;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// Touch joystick
+const joyBase = document.getElementById('joystickBase');
+const joyKnob = document.getElementById('joystickKnob');
+joyBase.addEventListener('touchstart', e=>{ e.preventDefault(); joystickActive=true; updateJoystick(e.touches[0]); });
+joyBase.addEventListener('touchmove', e=>{ e.preventDefault(); if(joystickActive) updateJoystick(e.touches[0]); });
+joyBase.addEventListener('touchend', ()=>{ joystickActive=false; joystickX=joystickY=0; joyKnob.style.transform='translate(0px,0px)'; });
+
+function updateJoystick(touch) {
+    const rect = joyBase.getBoundingClientRect();
+    let dx = touch.clientX - (rect.left + 60);
+    let dy = touch.clientY - (rect.top + 60);
+    const dist = Math.hypot(dx, dy);
+    if (dist > 50) { dx = dx/dist*50; dy = dy/dist*50; }
+    joystickX = dx/50;
+    joystickY = dy/50;
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+
+// Кнопки
+document.getElementById('fireBtn').addEventListener('touchstart', e=>{ e.preventDefault(); shoot(); });
+document.getElementById('boostBtn').addEventListener('touchstart', e=>{ e.preventDefault(); keys[' ']=true; });
+document.getElementById('boostBtn').addEventListener('touchend', ()=>{ keys[' ']=false; });
+canvas.addEventListener('click', shoot);
+canvas.addEventListener('touchend', e=>{ if(!joystickActive) shoot(); });
+
+const keys = {};
+window.addEventListener('keydown', e=> keys[e.key.toLowerCase()]=true);
+window.addEventListener('keyup', e=> keys[e.key.toLowerCase()]=false);
+
+function shoot() {
+    if (!gameRunning || ak <= 20) return;
+    const power = attackBonus > 0 ? 1.8 : 1;
+    const dx = Math.cos(player.angle);
+    const dy = Math.sin(player.angle);
+    bullets.push({ x: player.x + dx*32, y: player.y + dy*32, dx: dx*16*power, dy: dy*16*power, life: 45 });
+    ak = Math.max(8, ak - 3);
+}
+
+function spawnEnemy() {
+    enemies.push({
+        x: Math.random()*(width-120)+60,
+        y: -60,
+        speed: 3.2 + Math.random()*3.5,
+        size: 27,
+        hue: Math.random()*360
+    });
+}
+
+function spawnSoul(x,y) { souls.push({x,y,life:200}); }
+
+function spawnBonus(x,y) {
+    const type = Math.random();
+    bonuses.push({
+        x, y,
+        type: type < 0.35 ? 'defense' : type < 0.7 ? 'attack' : 'drop',
+        life: 240,
+        size: 14
+    });
+}
+
+function resetGame() {
+    ak=50; score=0; attackBonus=0; defenseBonus=0; dropBonus=0;
+    player.x = width*0.5; player.y = height*0.82; player.speed=0;
+    bullets.length = enemies.length = souls.length = bonuses.length = 0;
+    gameRunning = true;
+    gameOverScreen.style.display = 'none';
+    statusText.textContent = '';
+}
+
+function update() {
+    if (!gameRunning) return;
+
+    let accel = 0, turn = 0;
+    if (keys['w']||keys['arrowup']) accel=0.65;
+    if (keys['s']||keys['arrowdown']) accel=-0.45;
+    if (keys['a']||keys['arrowleft']) turn=-0.08;
+    if (keys['d']||keys['arrowright']) turn=0.08;
+
+    if (joystickActive) {
+        accel = -joystickY * 0.85;
+        turn = joystickX * 0.1;
+    }
+    if (keys[' ']) { accel += 0.55; player.speed *= 1.07; }
+
+    player.speed += accel;
+    player.speed *= 0.89;
+    player.speed = Math.max(-4, Math.min(player.maxSpeed, player.speed));
+
+    player.angle += turn * (Math.abs(player.speed)/4.5 + 0.4);
+
+    player.x += Math.cos(player.angle) * player.speed;
+    player.y += Math.sin(player.angle) * player.speed;
+
+    player.x = Math.max(45, Math.min(width-45, player.x));
+    player.y = Math.max(45, Math.min(height-45, player.y));
+
+    // АК-бар
+    let akGain = 0.18;
+    if (defenseBonus > 0) akGain = 0.08; // защита замедляет потерю
+    if (Math.abs(player.speed) > 5.5) akGain += 0.28;
+    if (keys[' '] && Math.abs(player.speed)>4) akGain += 0.6;
+    ak += akGain;
+    if (defenseBonus > 0) ak = Math.min(100, ak + 0.1); // лёгкий реген
+    ak = Math.max(5, Math.min(100, ak));
+
+    if (ak <= 5) {
+        gameRunning = false;
+        gameOverScreen.style.display = 'block';
+    }
+
+    AKbar.textContent = Math.floor(ak);
+
+    // Таймеры бонусов
+    if (attackBonus > 0) attackBonus--;
+    if (defenseBonus > 0) defenseBonus--;
+    if (dropBonus > 0) dropBonus--;
+
+    statusText.textContent = attackBonus>0 ? '⚡ АТАКА УСИЛЕНА ' : 
+                             defenseBonus>0 ? '🛡️ ЗАЩИТА АКТИВНА ' : 
+                             dropBonus>0 ? '💎 ДРОП++ ' : '';
+
+    // Спавн врагов
+    if (Math.random() < 0.048) spawnEnemy();
+
+    // Обновление врагов
+    for (let i = enemies.length-1; i>=0; i--) {
+        const e = enemies[i];
+        e.y += e.speed;
+
+        const dx = player.x - e.x;
+        const dy = player.y - e.y;
+        if (dx*dx + dy*dy < (player.size + e.size)**2) {
+            const damage = (keys[' '] || player.speed > 5.5) ? 0 : 32;
+            ak -= damage * (defenseBonus > 0 ? 0.4 : 1);
+            if (keys[' '] || player.speed > 5.5) {
+                ak += attackBonus > 0 ? 22 : 15;
+                score += 140;
+                spawnSoul(e.x, e.y);
+                if (Math.random() < (dropBonus>0 ? 0.75 : 0.45)) spawnBonus(e.x, e.y);
+                enemies.splice(i,1);
+            } else {
+                enemies.splice(i,1);
+            }
+            continue;
+        }
+        if (e.y > height+60) enemies.splice(i,1);
+    }
+
+    // Пули
+    for (let i=bullets.length-1; i>=0; i--) {
+        const b = bullets[i];
+        b.x += b.dx; b.y += b.dy; b.life--;
+        if (b.life<=0 || b.x<0 || b.x>width || b.y<0 || b.y>height) { bullets.splice(i,1); continue; }
+
+        for (let j=enemies.length-1; j>=0; j--) {
+            const e = enemies[j];
+            if (Math.hypot(b.x-e.x, b.y-e.y) < e.size+10) {
+                ak += attackBonus > 0 ? 13 : 8;
+                score += 70;
+                spawnSoul(e.x, e.y);
+                if (Math.random() < (dropBonus>0 ? 0.8 : 0.5)) spawnBonus(e.x, e.y);
+                enemies.splice(j,1);
+                bullets.splice(i,1);
+                break;
+            }
+        }
+    }
+
+    // Души и бонусы
+    for (let i=souls.length-1; i>=0; i--) {
+        const s = souls[i]; s.life--;
+        if (s.life<=0) souls.splice(i,1);
+        else if (Math.hypot(s.x-player.x, s.y-player.y)<48) {
+            ak = Math.min(100, ak+22);
+            score += 45;
+            souls.splice(i,1);
+        }
+    }
+
+    for (let i=bonuses.length-1; i>=0; i--) {
+        const b = bonuses[i]; b.life--; b.y += 1.2; // медленно падают
+        if (b.life<=0) { bonuses.splice(i,1); continue; }
+        if (Math.hypot(b.x-player.x, b.y-player.y) < 42) {
+            if (b.type==='attack') attackBonus = 420; // 7 секунд
+            else if (b.type==='defense') defenseBonus = 480; // 8 секунд
+            else if (b.type==='drop') dropBonus = 540; // 9 секунд
+            score += 80;
+            bonuses.splice(i,1);
+        }
+    }
+
+    roadOffset = (roadOffset + 10 + player.speed*0.75) % 140;
+    score += 2;
+}
+
+function draw() {
+    ctx.fillStyle = '#0a001f';
+    ctx.fillRect(0,0,width,height);
+
+    // Дорога
+    ctx.strokeStyle = '#00ffcc';
+    ctx.lineWidth = 9;
+    for (let i=-4; i<14; i++) {
+        const y = (i*95 + roadOffset) % (height+250) - 120;
+        ctx.beginPath();
+        ctx.moveTo(width*0.23, y);
+        ctx.lineTo(width*0.23, y+75);
+        ctx.moveTo(width*0.77, y);
+        ctx.lineTo(width*0.77, y+75);
+        ctx.stroke();
+    }
+
+    // Враги
+    for (const e of enemies) {
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.fillStyle = `hsl(${e.hue},100%,52%)`;
+        ctx.fillRect(-e.size/2, -e.size/2, e.size, e.size);
+        ctx.fillStyle = '#ff0066';
+        ctx.fillRect(-e.size/2+7, -e.size/2+7, e.size-14, 11);
+        ctx.restore();
+    }
+
+    // Души
+    ctx.shadowBlur = 30; ctx.shadowColor = '#00ffcc';
+    for (const s of souls) {
+        const a = s.life/200;
+        ctx.fillStyle = `rgba(0,255,204,${a})`;
+        ctx.beginPath(); ctx.arc(s.x,s.y,11,0,Math.PI*2); ctx.fill();
+    }
+
+    // Бонусы
+    ctx.shadowBlur = 40;
+    for (const b of bonuses) {
+        const pulse = Math.sin(Date.now()/80)*0.5 + 1.2;
+        let col = b.type==='attack' ? '#ff3366' : b.type==='defense' ? '#4488ff' : '#00ffcc';
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.size * pulse, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 16px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText(b.type==='attack'?'⚡':b.type==='defense'?'🛡️':'💎', b.x, b.y+6);
+    }
+    ctx.shadowBlur = 0;
+
+    // Пули
+    ctx.fillStyle = attackBonus>0 ? '#ffff00' : '#ff00ff';
+    for (const b of bullets) ctx.fillRect(b.x-6, b.y-6, 12, 12);
+
+    // Игрок
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    ctx.rotate(player.angle);
+    ctx.shadowBlur = 40; ctx.shadowColor = '#00ffcc';
+    ctx.fillStyle = 'rgba(0,255,204,0.5)';
+    ctx.fillRect(-player.size/2-10, -player.size/2-14, player.size+20, player.size+28);
+    ctx.fillStyle = '#00ffcc';
+    ctx.fillRect(-player.size/2, -player.size/2, player.size, player.size);
+    ctx.fillStyle = '#ff00aa';
+    ctx.fillRect(-player.size/2+6, -player.size/2+8, player.size-12, 9);
+    ctx.fillStyle = ak>70 || attackBonus>0 ? '#ffff44' : '#00ffcc';
+    ctx.beginPath(); ctx.arc(0,-10,9,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#110022'; ctx.beginPath(); ctx.arc(3.5,-10,4,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#00ffcc';
+    ctx.font = 'bold 24px Courier New';
+    ctx.fillText('СЧЁТ: ' + score, 25, 48);
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+gameOverScreen.addEventListener('click', resetGame);
+gameOverScreen.addEventListener('touchstart', e=>{ e.preventDefault(); resetGame(); });
+
+resetGame();
+loop();
+</script>
+
+<p style="position:absolute;bottom:6px;left:0;right:0;color:#6600aa;font-size:13px;text-align:center;pointer-events:none;">
+    Джойстик • 🔫 выстрел • ТАРАН — рывок<br>
+    Собирай 🛡️ ⚡ 💎 — становись неуязвимым демоном!
+</p>
+
+</body>
+  </html>
